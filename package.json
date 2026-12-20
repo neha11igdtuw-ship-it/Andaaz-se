@@ -1,0 +1,30 @@
+{
+  "name": "andaaz-se",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Andaaz Se: turn a cook's spoken, gesture-heavy commentary into a structured recipe.",
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "apps/*",
+    "infra"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "dev:web": "npm run dev -w @andaaz/web",
+    "dev:web:mock": "VITE_MOCK=1 npm run dev -w @andaaz/web",
+    "build:web": "npm run build -w @andaaz/web",
+    "synth": "npm run synth -w @andaaz/infra",
+    "deploy": "npm run build:web && npm run deploy -w @andaaz/infra"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
