@@ -17,6 +17,6 @@ export async function handler({ recipeId }: PipelineInput): Promise<{ windows: W
   const windows = buildWindows(findVagueMoments(words), { durationSec });
 
   await putJson(keys.transcriptWords(recipeId), words);
-  await patchRecipe(recipeId, { status: 'planning', durationSec, windows });
+  await patchRecipe(recipeId, { status: 'planning', durationSec, windows }, [], { onlyFrom: ['transcribing', 'planning'] });
   return { windows };
 }

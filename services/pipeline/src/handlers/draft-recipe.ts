@@ -7,7 +7,7 @@ import type { PipelineInput } from './transcribe-start';
 
 /** Step 4: transcript-only recipe. This alone is already a usable result if video analysis is skipped. */
 export async function handler({ recipeId }: PipelineInput): Promise<void> {
-  await patchRecipe(recipeId, { status: 'drafting' });
+  await patchRecipe(recipeId, { status: 'drafting' }, [], { onlyFrom: ['planning', 'drafting'] });
   const words = await getJson<Word[]>(keys.transcriptWords(recipeId));
 
   const draft = await converseJson({

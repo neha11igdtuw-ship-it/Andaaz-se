@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { RecipeStatus } from '@andaaz/core';
 import type { PipelineState } from '../lib/usePipeline';
 
@@ -18,10 +19,11 @@ const STAGES: Stage[] = [
 
 export function Progress({ state }: { state: PipelineState }) {
   const current = state.phase === 'uploading' ? 'uploading' : (state.status ?? 'uploaded');
-  const activeIndex = Math.max(
-    0,
-    STAGES.findIndex((s) => s.statuses.includes(current)),
-  );
+  const found = STAGES.findIndex((s) => s.statuses.includes(current));
+  // An unfamiliar status must not make progress jump backwards.
+  const last = useRef(0);
+  const activeIndex = found === -1 ? last.current : found;
+  last.current = activeIndex;
 
   const extra = (i: number): string | undefined => {
     if (i === 0 && state.phase === 'uploading') return `${state.uploadPct}%`;
@@ -30,8 +32,11 @@ export function Progress({ state }: { state: PipelineState }) {
   };
 
   return (
-    <section className="card" aria-live="polite">
+    <section className="card">
       <h2>Working on it</h2>
+      <p className="sr-only" role="status">
+        {STAGES[activeIndex]?.label}
+      </p>
       <p className="muted">Usually a minute or two for a short clip. You can leave this tab open.</p>
       <ol className="stages">
         {STAGES.map((s, i) => {

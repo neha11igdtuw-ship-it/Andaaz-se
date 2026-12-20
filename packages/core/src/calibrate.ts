@@ -5,21 +5,23 @@ import type { IngredientClass, Observation, Quantity, StatedQuantity, Unit } fro
 export interface CalibrateInput {
   /** Spoken quantity phrase such as "thoda sa". */
   phrase?: string;
-  /** Exact quantity the cook stated, e.g. "2 chammach". */
+  /** Exact quantity the cook stated, e.g. "2 tbsp". */
   stated?: StatedQuantity;
   ingredientClass: IngredientClass;
   /** Quantity estimated from video frames, if any. */
   observation?: Pick<Observation, 'estimate' | 'confidence' | 'reference'>;
 }
 
-/** Below this, a video estimate is too shaky to narrow the prior range. */
+/** Below this a video estimate is noise and is ignored entirely. */
+export const MIN_USABLE_CONFIDENCE = 0.4;
+/** At or above this a video estimate may narrow the linguistic prior. */
 export const MIN_VIDEO_CONFIDENCE = 0.6;
-/** Below this, we ask the user rather than guess. */
+/** Below this confidence the user is asked rather than guessed at. `needsConfirmation` is derived from it. */
 export const CONFIRM_BELOW = 0.55;
 /** Prior ranges wider than this (high/low) are too loose to accept without asking. */
 const WIDE_PRIOR_RATIO = 2.5;
-/** A video estimate may sit this far outside the prior range before we call it a conflict. */
-const PRIOR_SLACK = 2;
+/** How far outside the prior range a video estimate may sit before it counts as a contradiction. */
+const PRIOR_SLACK = 1.5;
 /** Half-width of the range built around a video estimate. */
 const VIDEO_SPREAD = 0.25;
 
@@ -32,11 +34,15 @@ function fromMl(ml: number, unit: Unit): number {
   return ml / (VOLUME_ML[unit] as number);
 }
 
-function quantity(partial: Omit<Quantity, 'display'> & { display?: string }): Quantity {
+function round(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/** Build a Quantity; `needsConfirmation` always follows from `confidence` so the two cannot disagree. */
+function quantity(q: Omit<Quantity, 'display' | 'needsConfirmation'> & { display?: string; needsConfirmation?: boolean }): Quantity {
   const display =
-    partial.display ??
-    (partial.low !== null && partial.high !== null && partial.unit ? formatRange(partial.low, partial.high, partial.unit) : 'Not specified');
-  return { ...partial, display };
+    q.display ?? (q.low !== null && q.high !== null && q.unit ? formatRange(q.low, q.high, q.unit) : 'Not specified');
+  return { ...q, display, needsConfirmation: q.needsConfirmation ?? q.confidence < CONFIRM_BELOW };
 }
 
 /**
@@ -50,100 +56,62 @@ export function calibrate(input: CalibrateInput): Quantity {
   const { phrase, stated, ingredientClass, observation } = input;
 
   if (stated) {
-    return quantity({
-      low: stated.value,
-      high: stated.value,
-      unit: stated.unit,
-      basis: 'stated',
-      confidence: 0.95,
-      needsConfirmation: false,
-    });
+    return quantity({ low: stated.value, high: stated.value, unit: stated.unit, basis: 'stated', confidence: 0.95 });
   }
 
   const match = phrase ? matchPhrase(phrase) : null;
 
   if (match?.magnitude === 'taste') {
-    return quantity({
-      low: null,
-      high: null,
-      unit: null,
-      display: 'To taste',
-      basis: 'lexicon',
-      confidence: 0.9,
-      needsConfirmation: false,
-    });
+    return quantity({ low: null, high: null, unit: null, display: 'To taste', basis: 'lexicon', confidence: 0.9 });
   }
-
   if (match?.magnitude === 'handful') {
-    return quantity({
-      low: 1,
-      high: 1,
-      unit: 'handful',
-      display: 'A handful',
-      basis: 'lexicon',
-      confidence: 0.8,
-      needsConfirmation: false,
-    });
+    return quantity({ low: 1, high: 1, unit: 'handful', display: 'A handful', basis: 'lexicon', confidence: 0.8 });
   }
 
   const prior: Range | null = match ? priorRange(match.magnitude, ingredientClass) : null;
-  const obs = observation && observation.confidence >= MIN_VIDEO_CONFIDENCE ? observation : undefined;
+  const usable = observation && observation.confidence >= MIN_USABLE_CONFIDENCE ? observation : undefined;
+  const strong = usable && usable.confidence >= MIN_VIDEO_CONFIDENCE ? usable : undefined;
 
-  // Video only: no linguistic prior to compare against.
+  // No linguistic prior: video is all we have. A weak estimate is still offered, but flagged.
   if (!prior) {
-    if (obs) {
-      const { value, unit } = obs.estimate;
+    if (usable) {
+      const { value, unit } = usable.estimate;
       return quantity({
         low: round(value * (1 - VIDEO_SPREAD)),
         high: round(value * (1 + VIDEO_SPREAD)),
         unit,
         basis: 'video',
-        confidence: Math.min(0.75, obs.confidence),
-        needsConfirmation: obs.confidence < CONFIRM_BELOW,
+        confidence: Math.min(0.75, usable.confidence),
       });
     }
     return quantity({ low: null, high: null, unit: null, basis: 'unknown', confidence: 0, needsConfirmation: true });
   }
 
-  // Prior only.
-  if (!obs) {
-    return quantity({
-      low: prior.low,
-      high: prior.high,
-      unit: prior.unit,
-      basis: 'lexicon',
-      confidence: 0.5,
-      // A wide prior with no video evidence is worth one question; a narrow one is not.
-      needsConfirmation: prior.high / prior.low > WIDE_PRIOR_RATIO,
-    });
-  }
+  const wide = prior.high / prior.low > WIDE_PRIOR_RATIO;
+  // A wide prior with no evidence is worth one question; a narrow one is not.
+  const priorOnly = quantity({
+    low: prior.low,
+    high: prior.high,
+    unit: prior.unit,
+    basis: 'lexicon',
+    confidence: wide ? 0.5 : 0.65,
+  });
+
+  if (!strong) return priorOnly;
 
   // Both: compare in millilitres when the units allow it.
-  const obsMl = toMl(obs.estimate.value, obs.estimate.unit);
+  const obsMl = toMl(strong.estimate.value, strong.estimate.unit);
   const lowMl = toMl(prior.low, prior.unit);
   const highMl = toMl(prior.high, prior.unit);
   if (obsMl === null || lowMl === null || highMl === null) {
-    // Not comparable (e.g. grams vs a volume prior): keep the prior, note low confidence.
-    return quantity({
-      low: prior.low,
-      high: prior.high,
-      unit: prior.unit,
-      basis: 'lexicon',
-      confidence: 0.45,
-      needsConfirmation: true,
-    });
+    // Not comparable (e.g. grams vs a volume prior): keep the prior and ask.
+    return { ...priorOnly, confidence: 0.45, needsConfirmation: true };
   }
 
-  const agrees = obsMl >= lowMl / PRIOR_SLACK && obsMl <= highMl * PRIOR_SLACK;
-  if (!agrees) {
-    return quantity({
-      low: prior.low,
-      high: prior.high,
-      unit: prior.unit,
-      basis: 'lexicon',
-      confidence: 0.35,
-      needsConfirmation: true,
-    });
+  const inside = obsMl >= lowMl && obsMl <= highMl;
+  const nearby = obsMl >= lowMl / PRIOR_SLACK && obsMl <= highMl * PRIOR_SLACK;
+  if (!inside && !nearby) {
+    return { ...priorOnly, confidence: 0.35, needsConfirmation: true };
   }
 
   const lo = Math.max(obsMl * (1 - VIDEO_SPREAD), lowMl / PRIOR_SLACK);
@@ -153,11 +121,7 @@ export function calibrate(input: CalibrateInput): Quantity {
     high: round(fromMl(hi, prior.unit)),
     unit: prior.unit,
     basis: 'video',
-    confidence: Math.min(0.9, obs.confidence),
-    needsConfirmation: false,
+    // Agreeing squarely with the prior earns more trust than merely landing near it.
+    confidence: inside ? Math.min(0.9, strong.confidence) : Math.min(0.65, strong.confidence),
   });
-}
-
-function round(n: number): number {
-  return Math.round(n * 100) / 100;
 }

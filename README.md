@@ -57,7 +57,10 @@ This builds the web app, then deploys everything. The outputs include `SiteUrl` 
 ## Known limits (be upfront about these in the writeup)
 
 - Quantities are **estimates with a stated confidence**, not measurements. Pinches of spice are not visible on camera; those fall back to a typical range and a question to the user.
-- The API has **no authentication** yet and is only rate-limited. Add Cognito before real traffic.
+- The API has **no authentication** yet and is only globally rate-limited. Before real traffic: add Cognito, a per-user quota or WAF rate rule, and restrict CORS (currently `*`) to the CloudFront domain.
+- Uploads are checked for existence and a 200 MB cap when processing starts, but presigned PUTs themselves have no size limit (switch to presigned POST with `content-length-range`). Frame uploads are not size-bounded.
+- Only formats Amazon Transcribe accepts are allowed (MP4, WebM, MP3, M4A, WAV, Ogg, FLAC). iPhone `.mov` files must be converted to MP4 first.
+- IAM is scoped to Transcribe job names and Bedrock model/inference-profile ARNs; narrow Bedrock to your one model ARN once chosen.
 - Recordings contain people's voices. Objects expire after 30 days; get the speaker's consent before uploading someone else's video.
 - Accuracy has not been measured yet. Plan: run 3 to 5 real recipe videos and compare against the cook's own written quantities.
 

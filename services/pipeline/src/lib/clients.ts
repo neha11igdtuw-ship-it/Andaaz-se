@@ -9,7 +9,8 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 export const s3 = new S3Client({});
 export const sfn = new SFNClient({});
 export const transcribe = new TranscribeClient({});
-export const bedrock = new BedrockRuntimeClient({});
+// Bound each call so a hung request fails (and is retried by Step Functions) instead of eating the Lambda timeout.
+export const bedrock = new BedrockRuntimeClient({ requestHandler: { requestTimeout: 90_000 } });
 export const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
   marshallOptions: { removeUndefinedValues: true },
 });

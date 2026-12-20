@@ -55,8 +55,9 @@ export function buildWindows(moments: VagueMoment[], opts: WindowOptions = {}): 
 
   const merged: Array<{ startSec: number; endSec: number; phrases: string[] }> = [];
   for (const m of needVideo) {
-    const start = Math.max(0, m.startSec - padSec);
     const end = Math.min(durationSec, m.endSec + padSec);
+    const start = Math.min(Math.max(0, m.startSec - padSec), end);
+    if (end <= start) continue; // phrase lies beyond the end of the video
     const prev = merged[merged.length - 1];
     if (prev && start - prev.endSec <= mergeGapSec) {
       prev.endSec = Math.max(prev.endSec, end);
@@ -66,7 +67,16 @@ export function buildWindows(moments: VagueMoment[], opts: WindowOptions = {}): 
     }
   }
 
-  return merged.slice(0, maxWindows).map((w, i) => ({
+  // Over budget: keep the windows with the most vague phrases (most to learn), then restore time order.
+  const kept =
+    merged.length > maxWindows
+      ? [...merged]
+          .sort((a, b) => b.phrases.length - a.phrases.length || a.startSec - b.startSec)
+          .slice(0, maxWindows)
+          .sort((a, b) => a.startSec - b.startSec)
+      : merged;
+
+  return kept.map((w, i) => ({
     id: `w${i + 1}`,
     startSec: round1(w.startSec),
     endSec: round1(w.endSec),

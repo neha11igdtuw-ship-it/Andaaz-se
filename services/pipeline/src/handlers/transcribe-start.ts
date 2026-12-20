@@ -14,15 +14,20 @@ export async function handler({ recipeId }: PipelineInput): Promise<void> {
   const record = await getRecipe(recipeId);
   if (!record) throw new Error(`Recipe ${recipeId} not found`);
 
-  await transcribe.send(
-    new StartTranscriptionJobCommand({
-      TranscriptionJobName: jobName(recipeId),
-      Media: { MediaFileUri: `s3://${env.bucket}/${record.videoKey}` },
-      OutputBucketName: env.bucket,
-      OutputKey: keys.transcriptRaw(recipeId),
-      IdentifyMultipleLanguages: true,
-      LanguageOptions: env.languageOptions as never,
-    }),
-  );
-  await patchRecipe(recipeId, { status: 'transcribing' });
+  try {
+    await transcribe.send(
+      new StartTranscriptionJobCommand({
+        TranscriptionJobName: jobName(recipeId),
+        Media: { MediaFileUri: `s3://${env.bucket}/${record.videoKey}` },
+        OutputBucketName: env.bucket,
+        OutputKey: keys.transcriptRaw(recipeId),
+        IdentifyMultipleLanguages: true,
+        LanguageOptions: env.languageOptions as never,
+      }),
+    );
+  } catch (err) {
+    // A retried invocation finds its own job already running: that is success, not failure.
+    if (!(err instanceof Error && err.name === 'ConflictException')) throw err;
+  }
+  await patchRecipe(recipeId, { status: 'transcribing' }, [], { onlyFrom: ['uploaded', 'transcribing'] });
 }

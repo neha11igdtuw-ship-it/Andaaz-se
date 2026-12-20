@@ -34,5 +34,7 @@ const UNIT_LABEL: Record<Unit, string> = {
 
 export function formatRange(low: number, high: number, unit: Unit): string {
   const label = UNIT_LABEL[unit];
-  return low === high ? `${formatNumber(low)} ${label}` : `${formatNumber(low)}–${formatNumber(high)} ${label}`;
+  const a = formatNumber(low);
+  const b = formatNumber(high);
+  return a === b ? `${a} ${label}` : `${a}–${b} ${label}`;
 }

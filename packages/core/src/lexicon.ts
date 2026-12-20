@@ -27,12 +27,12 @@ const PHRASES: Record<Magnitude, string[]> = {
     'जरा सा',
   ],
   medium: ['acha sa', 'achha sa', 'accha sa', 'achha khasa', 'kaafi', 'अच्छा सा', 'अच्छा खासा', 'काफी', 'काफ़ी'],
-  large: ['bahut sara', 'bahut saara', 'kaafi saara', 'zyada', 'बहुत सारा', 'ज़्यादा', 'ज्यादा'],
+  large: ['bahut sara', 'bahut saara', 'kaafi saara', 'kaafi sara', 'बहुत सारा', 'काफी सारा'],
   handful: ['mutthi bhar', 'ek mutthi', 'mutthi', 'मुट्ठी भर', 'एक मुट्ठी', 'मुट्ठी'],
-  taste: ['swad anusar', 'swaad anusaar', 'swadanusar', 'स्वाद अनुसार', 'स्वादानुसार'],
+  taste: ['swad anusar', 'swad anusaar', 'swaad anusaar', 'swadanusar', 'स्वाद अनुसार', 'स्वादानुसार'],
 };
 
-const PUNCTUATION = /[.,!?;:।"'()\[\]]/g;
+const PUNCTUATION = /[.,!?;:।॥"'()\[\]‘’“”\-–—]/g;
 const NUKTA = /\u093C/g;
 
 export function normalize(text: string): string {
@@ -48,11 +48,26 @@ interface PhraseEntry {
   tokens: string[];
   magnitude: Magnitude;
   phrase: string;
+  /** Single words that also mean other things ("thodi der" = "a little while"). */
+  ambiguous: boolean;
 }
+
+/** After a bare "thoda"/"thodi"/"kaafi" these mean time or degree, not an amount ("thodi der ruko"). */
+const NOT_AN_AMOUNT = new Set(
+  [
+    'der', 'deri', 'pehle', 'baad', 'aur', 'garam', 'thanda', 'tez', 'dheere', 'dhire', 'ruko', 'intezaar', 'time', 'wait', 'bhi', 'kam', 'jyada', 'zyada',
+    'देर', 'पहले', 'बाद', 'और', 'गरम', 'ठंडा', 'तेज', 'धीरे', 'रुको', 'इंतजार', 'भी', 'कम', 'ज्यादा',
+  ].map((w) => normalize(w)),
+);
 
 /** Longest phrases first so "thoda sa" wins over "thoda". */
 const ENTRIES: PhraseEntry[] = (Object.entries(PHRASES) as Array<[Magnitude, string[]]>)
-  .flatMap(([magnitude, phrases]) => phrases.map((phrase) => ({ tokens: tokenize(phrase), magnitude, phrase })))
+  .flatMap(([magnitude, phrases]) =>
+    phrases.map((phrase) => {
+      const tokens = tokenize(phrase);
+      return { tokens, magnitude, phrase, ambiguous: tokens.length === 1 && magnitude !== 'tiny' && magnitude !== 'handful' && magnitude !== 'taste' };
+    }),
+  )
   .sort((a, b) => b.tokens.length - a.tokens.length);
 
 export interface PhraseMatch {
@@ -68,6 +83,8 @@ export function matchAt(tokens: string[], index: number): PhraseMatch | null {
     const { tokens: t } = entry;
     if (t.length === 0 || index + t.length > tokens.length) continue;
     if (t.every((tok, i) => tokens[index + i] === tok)) {
+      const next = tokens[index + t.length];
+      if (entry.ambiguous && next !== undefined && NOT_AN_AMOUNT.has(next)) continue;
       return { magnitude: entry.magnitude, phrase: entry.phrase, length: t.length };
     }
   }
@@ -100,16 +117,18 @@ const r = (low: number, high: number, unit: Unit): Range => ({ low, high, unit }
  * Typical amounts per ingredient class. These are deliberately wide ranges:
  * they are priors, to be narrowed by video evidence or user confirmation.
  */
+const PINCH = r(0.1, 0.25, 'tsp');
+
 const AMOUNTS: Record<IngredientClass, Record<MeasuredMagnitude, Range>> = {
-  spice: { tiny: r(0.1, 0.25, 'tsp'), small: r(0.25, 1, 'tsp'), medium: r(1, 2, 'tsp'), large: r(2, 4, 'tsp') },
-  salt: { tiny: r(0.1, 0.25, 'tsp'), small: r(0.25, 0.5, 'tsp'), medium: r(0.5, 1, 'tsp'), large: r(1, 2, 'tsp') },
-  oil: { tiny: r(0.5, 1, 'tsp'), small: r(1, 2, 'tsp'), medium: r(1, 2, 'tbsp'), large: r(2, 4, 'tbsp') },
-  liquid: { tiny: r(1, 2, 'tbsp'), small: r(2, 4, 'tbsp'), medium: r(0.25, 0.5, 'cup'), large: r(0.5, 1, 'cup') },
-  sweetener: { tiny: r(0.5, 1, 'tsp'), small: r(1, 2, 'tsp'), medium: r(2, 4, 'tbsp'), large: r(4, 8, 'tbsp') },
-  vegetable: { tiny: r(0.125, 0.25, 'cup'), small: r(0.25, 0.5, 'cup'), medium: r(0.5, 1, 'cup'), large: r(1, 2, 'cup') },
-  dairy: { tiny: r(1, 2, 'tbsp'), small: r(2, 4, 'tbsp'), medium: r(0.25, 0.5, 'cup'), large: r(0.5, 1, 'cup') },
-  grain: { tiny: r(0.125, 0.25, 'cup'), small: r(0.25, 0.5, 'cup'), medium: r(0.5, 1, 'cup'), large: r(1, 2, 'cup') },
-  other: { tiny: r(0.125, 0.25, 'cup'), small: r(0.25, 0.5, 'cup'), medium: r(0.5, 1, 'cup'), large: r(1, 2, 'cup') },
+  spice: { tiny: PINCH, small: r(0.25, 1, 'tsp'), medium: r(1, 2, 'tsp'), large: r(2, 4, 'tsp') },
+  salt: { tiny: PINCH, small: r(0.25, 0.5, 'tsp'), medium: r(0.5, 1, 'tsp'), large: r(1, 2, 'tsp') },
+  oil: { tiny: PINCH, small: r(1, 2, 'tsp'), medium: r(1, 2, 'tbsp'), large: r(2, 4, 'tbsp') },
+  liquid: { tiny: PINCH, small: r(2, 4, 'tbsp'), medium: r(0.25, 0.5, 'cup'), large: r(0.5, 1, 'cup') },
+  sweetener: { tiny: PINCH, small: r(1, 2, 'tsp'), medium: r(2, 4, 'tbsp'), large: r(4, 8, 'tbsp') },
+  vegetable: { tiny: PINCH, small: r(0.25, 0.5, 'cup'), medium: r(0.5, 1, 'cup'), large: r(1, 2, 'cup') },
+  dairy: { tiny: PINCH, small: r(2, 4, 'tbsp'), medium: r(0.25, 0.5, 'cup'), large: r(0.5, 1, 'cup') },
+  grain: { tiny: PINCH, small: r(0.25, 0.5, 'cup'), medium: r(0.5, 1, 'cup'), large: r(1, 2, 'cup') },
+  other: { tiny: PINCH, small: r(0.25, 0.5, 'cup'), medium: r(0.5, 1, 'cup'), large: r(1, 2, 'cup') },
 };
 
 /** Prior range for a magnitude, or null when it has no numeric meaning (handful, to taste). */

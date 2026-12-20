@@ -7,5 +7,5 @@ import type { PipelineInput } from './transcribe-start';
  * route resumes the execution with SendTaskSuccess.
  */
 export async function handler({ recipeId, taskToken }: PipelineInput & { taskToken: string }): Promise<void> {
-  await patchRecipe(recipeId, { status: 'awaiting_frames', taskToken });
+  await patchRecipe(recipeId, { status: 'awaiting_frames', taskToken }, [], { onlyFrom: ['drafting', 'awaiting_frames'] });
 }

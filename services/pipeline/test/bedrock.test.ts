@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractJson } from '../src/lib/bedrock';
+import { extractJson, stripNulls } from '../src/lib/bedrock';
 
 describe('extractJson', () => {
   it('parses a bare object', () => {
@@ -12,5 +12,11 @@ describe('extractJson', () => {
 
   it('throws when there is no object', () => {
     expect(() => extractJson('no json here')).toThrow();
+  });
+});
+
+describe('stripNulls', () => {
+  it('removes null fields at any depth but keeps other falsy values', () => {
+    expect(stripNulls({ a: null, b: 0, c: '', d: [{ e: null, f: 1 }], g: { h: null } })).toEqual({ b: 0, c: '', d: [{ f: 1 }], g: {} });
   });
 });

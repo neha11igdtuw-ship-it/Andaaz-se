@@ -53,7 +53,27 @@ export async function getRecipe(id: string): Promise<RecipeRecord | undefined> {
   return record as RecipeRecord;
 }
 
-export async function patchRecipe(id: string, patch: Partial<Omit<RecipeRecord, 'id'>>, removeKeys: Array<keyof RecipeRecord> = []): Promise<void> {
+/** Raised when a guarded update finds the recipe in a state the caller did not expect. */
+export class StatusConflictError extends Error {
+  constructor(message = 'Recipe is not in the expected state') {
+    super(message);
+    this.name = 'StatusConflictError';
+  }
+}
+
+export interface PatchOptions {
+  /** Only apply if the current status is one of these. Prevents late retries from regressing a finished recipe. */
+  onlyFrom?: RecipeStatus[];
+  /** Optimistic lock: only apply if `updatedAt` still has this value. */
+  ifUpdatedAt?: string;
+}
+
+export async function patchRecipe(
+  id: string,
+  patch: Partial<Omit<RecipeRecord, 'id'>>,
+  removeKeys: Array<keyof RecipeRecord> = [],
+  opts: PatchOptions = {},
+): Promise<void> {
   const entries = Object.entries({ ...patch, updatedAt: new Date().toISOString() }).filter(([, v]) => v !== undefined);
   const names: Record<string, string> = {};
   const values: Record<string, unknown> = {};
@@ -66,17 +86,33 @@ export async function patchRecipe(id: string, patch: Partial<Omit<RecipeRecord, 
     names[`#r${i}`] = k;
     return `#r${i}`;
   });
-  const expression = `SET ${sets.join(', ')}${removes.length ? ` REMOVE ${removes.join(', ')}` : ''}`;
-  await ddb.send(
-    new UpdateCommand({
-      TableName: env.table,
-      Key: { pk: pk(id), sk: 'META' },
-      UpdateExpression: expression,
-      ExpressionAttributeNames: names,
-      ExpressionAttributeValues: values,
-      ConditionExpression: 'attribute_exists(pk)',
-    }),
-  );
+
+  const conditions = ['attribute_exists(pk)'];
+  if (opts.onlyFrom?.length) {
+    names['#cs'] = 'status';
+    conditions.push(`#cs IN (${opts.onlyFrom.map((s, i) => (values[`:f${i}`] = s, `:f${i}`)).join(', ')})`);
+  }
+  if (opts.ifUpdatedAt) {
+    names['#cu'] = 'updatedAt';
+    values[':prev'] = opts.ifUpdatedAt;
+    conditions.push('#cu = :prev');
+  }
+
+  try {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: env.table,
+        Key: { pk: pk(id), sk: 'META' },
+        UpdateExpression: `SET ${sets.join(', ')}${removes.length ? ` REMOVE ${removes.join(', ')}` : ''}`,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+        ConditionExpression: conditions.join(' AND '),
+      }),
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'ConditionalCheckFailedException') throw new StatusConflictError();
+    throw err;
+  }
 }
 
 export async function putSegment(id: string, segment: SegmentAnalysis): Promise<void> {

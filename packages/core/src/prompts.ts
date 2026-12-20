@@ -9,7 +9,7 @@ import type { Window } from './schemas';
 export const DRAFT_SYSTEM = `You convert a transcript of a person cooking and narrating (Hindi, English or Hinglish) into a structured recipe.
 Rules:
 - Output ONLY one JSON object. No prose, no code fences.
-- Never invent quantities. If the cook says a number ("do chammach"), put it in "stated". If the cook is vague ("thoda sa", "acha sa", "ek chutki"), copy the exact phrase into "phrase" and leave "stated" out.
+- Never invent quantities. If the cook says a number ("do chammach"), put it in "stated", converting spoons: chammach/bada chammach = tbsp, chhota chammach = tsp, katori = katori. Omit fields you do not know instead of writing null. If the cook is vague ("thoda sa", "acha sa", "ek chutki"), copy the exact phrase into "phrase" and leave "stated" out.
 - "atSec" is the time in seconds (from the [mm:ss] markers) when the ingredient is added or first mentioned.
 - Keep doneness cues the cook gives (for example "jab tak gajar glassy na ho jaye") in the step's "cue".
 - Write step text and ingredient names in English, keeping dish-specific Hindi words (ghee, khoya, elaichi).
@@ -30,7 +30,7 @@ Rules:
 - Output ONLY one JSON object. No prose, no code fences.
 - Estimate amounts only for the listed ingredients, and only when you can actually see them being added or measured. If you cannot see it, omit it. Never guess to fill a gap.
 - Use visible objects for scale. Useful references: ${REFERENCE_OBJECTS.join('; ')}.
-- "confidence" is 0 to 1. Use 0.7+ only when a reference object makes the scale clear. Use 0.3 to 0.5 when you are estimating by eye.
+- "confidence" is 0 to 1. Use 0.7+ only when a reference object makes the scale clear. Use 0.4 to 0.6 when you are estimating by eye. Below 0.4, omit the observation.
 - "cues" are visible doneness states (colour, texture, bubbling) that help a first-timer, with "atSec" when you can tell which frame.
 JSON shape:
 {

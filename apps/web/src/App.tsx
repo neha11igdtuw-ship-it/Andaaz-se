@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Progress } from './components/Progress';
 import { RecipeView } from './components/RecipeView';
 import { UploadCard } from './components/UploadCard';
@@ -5,6 +6,17 @@ import { usePipeline } from './lib/usePipeline';
 
 export function App() {
   const { state, run, confirm, reset, showSample } = usePipeline();
+  const main = useRef<HTMLElement>(null);
+  const first = useRef(true);
+
+  // When the screen changes, move focus to it so keyboard and screen-reader users are not dropped on <body>.
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    main.current?.focus();
+  }, [state.phase]);
 
   return (
     <div className="shell">
@@ -25,7 +37,7 @@ export function App() {
         )}
       </header>
 
-      <main>
+      <main ref={main} tabIndex={-1}>
         {state.phase === 'idle' && <UploadCard onFile={run} onSample={showSample} />}
         {(state.phase === 'uploading' || state.phase === 'processing') && <Progress state={state} />}
         {state.phase === 'failed' && (
@@ -42,6 +54,7 @@ export function App() {
             recipe={state.record.recipe}
             videoUrl={state.localVideoUrl ?? state.record.videoUrl}
             isSample={state.isSample}
+            notice={state.notice}
             onConfirm={confirm}
           />
         )}

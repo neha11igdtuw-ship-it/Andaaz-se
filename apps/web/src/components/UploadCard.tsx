@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { guessContentType } from '../lib/media';
 
 const MAX_MB = 200;
 
@@ -14,7 +15,7 @@ export function UploadCard({ onFile, onSample }: Props) {
 
   const accept = (file?: File) => {
     if (!file) return;
-    if (!/^(video|audio)\//.test(file.type)) return setError('Please choose a video or audio recording.');
+    if (!guessContentType(file)) return setError('That file type is not supported. Use an MP4, WebM, MP3, M4A or WAV recording (iPhone .mov files: export or convert to MP4 first).');
     if (file.size > MAX_MB * 1024 * 1024) return setError(`That file is over ${MAX_MB} MB. Try a shorter clip.`);
     setError(undefined);
     onFile(file);
@@ -38,7 +39,9 @@ export function UploadCard({ onFile, onSample }: Props) {
           e.preventDefault();
           setOver(true);
         }}
-        onDragLeave={() => setOver(false)}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setOver(false);
@@ -46,10 +49,10 @@ export function UploadCard({ onFile, onSample }: Props) {
         }}
       >
         <input ref={input} type="file" accept="video/*,audio/*" hidden onChange={(e) => accept(e.target.files?.[0])} />
-        <button className="primary big" onClick={() => input.current?.click()}>
+        <button className="primary big" aria-describedby="drop-hint" onClick={() => input.current?.click()}>
           Choose a cooking video
         </button>
-        <span className="hint">or drop it here · up to {MAX_MB} MB · a few minutes works best</span>
+        <span className="hint" id="drop-hint">or drop it here · up to {MAX_MB} MB · a few minutes works best</span>
         {error && (
           <p className="error" role="alert">
             {error}

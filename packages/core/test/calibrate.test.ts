@@ -93,4 +93,46 @@ describe('calibrate', () => {
     expect(q.low).toBe(1.5);
     expect(q.high).toBe(2.5);
   });
+
+  it('treats a pinch as a pinch for every ingredient class', () => {
+    for (const cls of ['liquid', 'dairy', 'vegetable', 'grain', 'other'] as const) {
+      const q = calibrate({ phrase: 'ek chutki', ingredientClass: cls });
+      expect(q).toMatchObject({ unit: 'tsp', low: 0.1, high: 0.25 });
+    }
+  });
+
+  it('keeps a weak video estimate as a flagged suggestion when there is no phrase', () => {
+    const q = calibrate({ ingredientClass: 'oil', observation: { estimate: { value: 2, unit: 'tbsp' }, confidence: 0.45 } });
+    expect(q.basis).toBe('video');
+    expect(q.needsConfirmation).toBe(true);
+    expect(q.confidence).toBeCloseTo(0.45);
+  });
+
+  it('ignores a video estimate below the usable floor', () => {
+    const q = calibrate({ ingredientClass: 'oil', observation: { estimate: { value: 2, unit: 'tbsp' }, confidence: 0.3 } });
+    expect(q.basis).toBe('unknown');
+  });
+
+  it('keeps needsConfirmation consistent with confidence', () => {
+    const cases = [
+      calibrate({ phrase: 'thoda sa', ingredientClass: 'spice' }),
+      calibrate({ phrase: 'thoda sa', ingredientClass: 'salt' }),
+      calibrate({ phrase: 'ek chutki', ingredientClass: 'salt', observation: { estimate: { value: 0.5, unit: 'cup' }, confidence: 0.9 } }),
+      calibrate({ ingredientClass: 'spice' }),
+    ];
+    for (const q of cases) expect(q.needsConfirmation).toBe(q.confidence < 0.55);
+  });
+
+  it('does not accept a video estimate 6x above the stated prior', () => {
+    // "thoda sa" spice is 1/4-1 tsp; 2 tsp is outside even with slack.
+    const q = calibrate({ phrase: 'thoda sa', ingredientClass: 'spice', observation: { estimate: { value: 2, unit: 'tsp' }, confidence: 0.9 } });
+    expect(q.basis).toBe('lexicon');
+    expect(q.needsConfirmation).toBe(true);
+  });
+
+  it('trusts video less when it only lands near the prior than when it lands inside it', () => {
+    const inside = calibrate({ phrase: 'thoda sa', ingredientClass: 'spice', observation: { estimate: { value: 0.5, unit: 'tsp' }, confidence: 0.9 } });
+    const near = calibrate({ phrase: 'thoda sa', ingredientClass: 'spice', observation: { estimate: { value: 1.3, unit: 'tsp' }, confidence: 0.9 } });
+    expect(inside.confidence).toBeGreaterThan(near.confidence);
+  });
 });

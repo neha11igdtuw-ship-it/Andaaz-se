@@ -55,9 +55,9 @@ export class Pipeline extends Construct {
     const transcribeStart = fn('TranscribeStart', 'transcribe-start');
     const transcribePoll = fn('TranscribePoll', 'transcribe-poll');
     const planWindows = fn('PlanWindows', 'plan-windows');
-    const draftRecipe = fn('DraftRecipe', 'draft-recipe', { timeout: 120 });
+    const draftRecipe = fn('DraftRecipe', 'draft-recipe', { timeout: 300 });
     const awaitFrames = fn('AwaitFrames', 'await-frames');
-    const analyzeWindow = fn('AnalyzeWindow', 'analyze-window', { timeout: 120, memory: 1024 });
+    const analyzeWindow = fn('AnalyzeWindow', 'analyze-window', { timeout: 180, memory: 1024 });
     const assemble = fn('Assemble', 'assemble');
     const markFailed = fn('MarkFailed', 'mark-failed');
     this.apiFunction = fn('Api', 'api');
@@ -67,11 +67,16 @@ export class Pipeline extends Construct {
     allFns.forEach((f) => storage.table.grantReadWriteData(f));
     [transcribeStart, planWindows, draftRecipe, analyzeWindow, this.apiFunction].forEach((f) => storage.bucket.grantReadWrite(f));
 
-    transcribeStart.addToRolePolicy(new iam.PolicyStatement({ actions: ['transcribe:StartTranscriptionJob'], resources: ['*'] }));
-    transcribePoll.addToRolePolicy(new iam.PolicyStatement({ actions: ['transcribe:GetTranscriptionJob'], resources: ['*'] }));
+    const stack = cdk.Stack.of(this);
+    const jobArn = stack.formatArn({ service: 'transcribe', resource: 'transcription-job', resourceName: 'andaaz-*' });
+    transcribeStart.addToRolePolicy(new iam.PolicyStatement({ actions: ['transcribe:StartTranscriptionJob'], resources: [jobArn] }));
+    transcribePoll.addToRolePolicy(new iam.PolicyStatement({ actions: ['transcribe:GetTranscriptionJob'], resources: [jobArn] }));
 
-    // Foundation models and cross-region inference profiles use different ARNs; scope down once the model is fixed.
-    const bedrockPolicy = new iam.PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: ['*'] });
+    // Foundation models and cross-region inference profiles use different ARNs. Narrow further to one model once it is fixed.
+    const bedrockPolicy = new iam.PolicyStatement({
+      actions: ['bedrock:InvokeModel'],
+      resources: ['arn:aws:bedrock:*::foundation-model/*', `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/*`],
+    });
     draftRecipe.addToRolePolicy(bedrockPolicy);
     analyzeWindow.addToRolePolicy(bedrockPolicy);
 
@@ -96,6 +101,14 @@ export class Pipeline extends Construct {
       resultPath: '$.plan',
     });
     const draft = invoke('Draft recipe', draftRecipe, { payload: sfn.TaskInput.fromObject({ 'recipeId.$': '$.recipeId' }) });
+    const modelRetry: sfn.RetryProps = {
+      errors: ['ThrottlingException', 'ModelTimeoutException', 'ServiceUnavailableException', 'ModelNotReadyException', 'Lambda.TooManyRequestsException'],
+      interval: cdk.Duration.seconds(5),
+      maxAttempts: 4,
+      backoffRate: 2,
+    };
+    draft.addRetry(modelRetry);
+
     const frames = new tasks.LambdaInvoke(this, 'Wait for frames', {
       lambdaFunction: awaitFrames,
       integrationPattern: sfn.IntegrationPattern.WAIT_FOR_TASK_TOKEN,
@@ -103,14 +116,26 @@ export class Pipeline extends Construct {
       taskTimeout: sfn.Timeout.duration(cdk.Duration.minutes(30)),
       resultPath: sfn.JsonPath.DISCARD,
     });
+    const analyzeOne = invoke('Analyze window', analyzeWindow, { retryOnServiceExceptions: true });
+    analyzeOne.addRetry(modelRetry);
     const analyze = new sfn.Map(this, 'Analyze windows', {
       itemsPath: '$.plan.windows',
       itemSelector: { 'recipeId.$': '$.recipeId', 'window.$': '$$.Map.Item.Value' },
       maxConcurrency: 3,
       resultPath: sfn.JsonPath.DISCARD,
-    }).itemProcessor(invoke('Analyze window', analyzeWindow, { retryOnServiceExceptions: true }));
+    }).itemProcessor(analyzeOne);
     const assembleTask = invoke('Assemble recipe', assemble, { payload: sfn.TaskInput.fromObject({ 'recipeId.$': '$.recipeId' }) });
-    const failTranscribe = new sfn.Fail(this, 'Transcription failed', { error: 'TranscriptionFailed' });
+    // Transcribe is polled every 10 s; give up after MAX_POLLS so a stuck job cannot hold the recipe forever.
+    const MAX_POLLS = 90;
+    const initCounter = new sfn.Pass(this, 'Init poll counter', { parameters: { 'recipeId.$': '$.recipeId', attempts: 0 } });
+    const countAttempt = new sfn.Pass(this, 'Count attempt', {
+      parameters: { 'recipeId.$': '$.recipeId', 'poll.$': '$.poll', 'attempts.$': 'States.MathAdd($.attempts, 1)' },
+    });
+    const failTranscribe = new sfn.Fail(this, 'Transcription failed', { error: 'TranscriptionFailed', causePath: '$.poll.reason' });
+    const timedOut = new sfn.Fail(this, 'Transcription timed out', {
+      error: 'TranscriptionTimedOut',
+      cause: 'Transcription took too long. Try a shorter clip.',
+    });
 
     // Windows are only worth waiting for if there were vague phrases to look at.
     const hasWindows = new sfn.Choice(this, 'Any vague phrases?')
@@ -120,10 +145,11 @@ export class Pipeline extends Construct {
     const transcribed = new sfn.Choice(this, 'Transcript ready?')
       .when(sfn.Condition.stringEquals('$.poll.status', 'COMPLETED'), plan.next(draft).next(hasWindows))
       .when(sfn.Condition.stringEquals('$.poll.status', 'FAILED'), failTranscribe)
+      .when(sfn.Condition.numberGreaterThanEquals('$.attempts', MAX_POLLS), timedOut)
       .otherwise(wait);
 
     // start -> wait -> poll -> transcribed?, which loops back to wait until Transcribe finishes.
-    const main = start.next(wait).next(poll).next(transcribed);
+    const main = start.next(initCounter).next(wait).next(poll).next(countAttempt).next(transcribed);
 
     const failed = invoke('Mark failed', markFailed, {
       payload: sfn.TaskInput.fromObject({ 'recipeId.$': '$.recipeId', 'error.$': '$.error' }),
@@ -135,7 +161,8 @@ export class Pipeline extends Construct {
 
     this.stateMachine = new sfn.StateMachine(this, 'Machine', {
       definitionBody: sfn.DefinitionBody.fromChainable(guarded),
-      timeout: cdk.Duration.hours(1),
+      // Backstop only: a whole-execution timeout cannot be caught, so every step above has its own bound.
+      timeout: cdk.Duration.hours(2),
       tracingEnabled: true,
       logs: {
         destination: new logs.LogGroup(this, 'MachineLogs', { retention: logs.RetentionDays.ONE_WEEK }),

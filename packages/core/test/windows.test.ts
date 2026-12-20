@@ -28,6 +28,25 @@ describe('lexicon matching', () => {
   });
 });
 
+describe('lexicon false positives', () => {
+  it('does not treat time or degree words as amounts', () => {
+    expect(matchPhrase('thodi der ruko')).toBeNull();
+    expect(matchPhrase('thoda aur daalo')).toBeNull();
+    expect(matchPhrase('kaafi der pakne do')).toBeNull();
+    expect(matchPhrase('thoda garam')).toBeNull();
+  });
+
+  it('still matches the same words when they are an amount', () => {
+    expect(matchPhrase('thoda namak')?.magnitude).toBe('small');
+    expect(matchPhrase('thodi chini')?.magnitude).toBe('small');
+    expect(matchPhrase('thoda-sa namak')?.phrase).toBe('thoda sa');
+  });
+
+  it('no longer reads the comparative "zyada" as a quantity', () => {
+    expect(matchPhrase('zyada garam nahi')).toBeNull();
+  });
+});
+
 describe('findVagueMoments', () => {
   const words = [w('ab', 10), w('thoda', 11), w('sa', 11.4), w('elaichi', 12), w('daal', 12.5), w('ek', 30), w('chutki', 30.4), w('namak', 31)];
 
@@ -62,16 +81,25 @@ describe('buildWindows', () => {
     expect(windows).toEqual([]);
   });
 
-  it('clips to the video and respects the cap', () => {
-    const moments = Array.from({ length: 20 }, (_, i) => ({
-      phrase: 'thoda',
-      magnitude: 'small' as const,
-      startSec: i * 30,
-      endSec: i * 30 + 1,
-    }));
-    const windows = buildWindows(moments, { maxWindows: 5, durationSec: 100 });
-    expect(windows).toHaveLength(5);
-    expect(windows[0]?.startSec).toBe(0);
+  it('clips to the video', () => {
+    const windows = buildWindows([{ phrase: 'thoda', magnitude: 'small' as const, startSec: 1, endSec: 2 }], { durationSec: 3 });
+    expect(windows[0]).toMatchObject({ startSec: 0, endSec: 3 });
+  });
+
+  it('drops phrases that lie beyond the end of the video instead of inverting the window', () => {
+    const windows = buildWindows([{ phrase: 'thoda', magnitude: 'small' as const, startSec: 100, endSec: 100.5 }], { durationSec: 50 });
+    expect(windows).toEqual([]);
+  });
+
+  it('over budget, keeps the windows with the most phrases and restores time order', () => {
+    const lone = (t: number) => ({ phrase: 'thoda', magnitude: 'small' as const, startSec: t, endSec: t + 0.5 });
+    const busy = [lone(300), { ...lone(302), phrase: 'acha sa' }, { ...lone(304), phrase: 'ek chutki' }];
+    const moments = [...Array.from({ length: 5 }, (_, i) => lone(i * 30)), ...busy];
+    const windows = buildWindows(moments, { maxWindows: 3 });
+    expect(windows).toHaveLength(3);
+    // the 3-phrase window (t=300) survives, and results are in time order
+    expect(windows.map((w) => w.startSec)).toEqual([...windows.map((w) => w.startSec)].sort((a, b) => a - b));
+    expect(windows.some((w) => w.phrases.length === 3)).toBe(true);
   });
 });
 

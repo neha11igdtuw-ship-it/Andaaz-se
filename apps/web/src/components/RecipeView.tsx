@@ -14,10 +14,11 @@ interface Props {
   recipe: Recipe;
   videoUrl?: string;
   isSample?: boolean;
+  notice?: string;
   onConfirm: (ingredientId: string, choice: Choice) => Promise<void>;
 }
 
-export function RecipeView({ recipe, videoUrl, isSample, onConfirm }: Props) {
+export function RecipeView({ recipe, videoUrl, isSample, notice, onConfirm }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const confirmations = new Map(recipe.confirmations.map((c) => [c.ingredientId, c]));
 
@@ -40,6 +41,8 @@ export function RecipeView({ recipe, videoUrl, isSample, onConfirm }: Props) {
       <article className="card recipe">
         {isSample && <p className="sample-flag">Sample data, not from your upload</p>}
         <h1 className="recipe-title">{recipe.title}</h1>
+
+        {notice && <p className="callout">{notice}</p>}
 
         {recipe.confirmations.length > 0 && (
           <p className="callout">
@@ -90,12 +93,16 @@ function IngredientRow({
 }) {
   const q = ing.quantity;
   const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
   const level = q.confidence >= 0.75 ? 'high' : q.confidence >= 0.5 ? 'mid' : 'low';
 
   const choose = async (choice: Choice) => {
     setBusy(true);
+    setFailure(undefined);
     try {
       await onConfirm(ing.id, choice);
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : 'Could not save that. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -132,6 +139,11 @@ function IngredientRow({
               </button>
             ))}
           </div>
+          {failure && (
+            <p className="error" role="alert">
+              {failure}
+            </p>
+          )}
         </div>
       )}
     </li>

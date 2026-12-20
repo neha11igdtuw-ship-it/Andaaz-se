@@ -12,6 +12,19 @@ export interface ConverseJsonOptions<T> {
   maxTokens?: number;
 }
 
+/** Models often write `"field": null` for "absent"; our schemas want the key omitted. */
+export function stripNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripNulls);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, v]) => v !== null)
+        .map(([k, v]) => [k, stripNulls(v)]),
+    );
+  }
+  return value;
+}
+
 /** Pull the first JSON object out of a model reply, tolerating fences and stray prose. */
 export function extractJson(raw: string): unknown {
   const start = raw.indexOf('{');
@@ -45,7 +58,7 @@ export async function converseJson<T>(opts: ConverseJsonOptions<T>): Promise<T> 
     );
     const reply = (res.output?.message?.content ?? []).map((b) => b.text ?? '').join('');
     try {
-      return schema.parse(extractJson(reply));
+      return schema.parse(stripNulls(extractJson(reply)));
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
       messages.push(
