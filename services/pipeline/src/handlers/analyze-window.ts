@@ -8,7 +8,7 @@ import {
   type Word,
 } from '@andaaz/core';
 import { z } from 'zod';
-import { converseJson } from '../lib/bedrock';
+import { converseJson } from '../lib/llm';
 import { keys } from '../lib/env';
 import { getBytes, getJson, listKeys } from '../lib/objects';
 import { getRecipe, putSegment } from '../lib/store';

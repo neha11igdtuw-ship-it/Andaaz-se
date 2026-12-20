@@ -32,9 +32,10 @@ export class Api extends Construct {
     route('/recipes/{id}/frames-ready', apigw.HttpMethod.POST);
     route('/recipes/{id}/confirm', apigw.HttpMethod.POST);
 
-    // No auth yet (add Cognito before real traffic). Throttle so a stray client cannot run up a Bedrock bill.
+    // No auth yet (add Cognito before real traffic). Throttle so a stray client cannot run up a model bill.
     const stage = this.httpApi.defaultStage!.node.defaultChild as apigw.CfnStage;
-    stage.defaultRouteSettings = { throttlingRateLimit: 5, throttlingBurstLimit: 10 };
+    // Kept low on purpose: it caps worst-case spend while running on free-tier credits.
+    stage.defaultRouteSettings = { throttlingRateLimit: 2, throttlingBurstLimit: 4 };
   }
 
   get url(): string {

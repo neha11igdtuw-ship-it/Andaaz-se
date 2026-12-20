@@ -15,11 +15,24 @@ interface Props {
   videoUrl?: string;
   isSample?: boolean;
   notice?: string;
+  saved?: boolean;
+  thumb?: string;
+  onToggleSave?: () => void;
   onConfirm: (ingredientId: string, choice: Choice) => Promise<void>;
 }
 
-export function RecipeView({ recipe, videoUrl, isSample, notice, onConfirm }: Props) {
+export function RecipeView({ recipe, videoUrl, isSample, notice, saved, thumb, onToggleSave, onConfirm }: Props) {
   const video = useRef<HTMLVideoElement>(null);
+  const [copied, setCopied] = useState(false);
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt('Copy this link', window.location.href);
+    }
+  };
   const confirmations = new Map(recipe.confirmations.map((c) => [c.ingredientId, c]));
 
   const seek = (sec: number) => {
@@ -40,7 +53,24 @@ export function RecipeView({ recipe, videoUrl, isSample, notice, onConfirm }: Pr
 
       <article className="card recipe">
         {isSample && <p className="sample-flag">Sample data, not from your upload</p>}
+        {thumb && <img className="hero" src={thumb} alt={`The finished dish: ${recipe.title}`} />}
         <h1 className="recipe-title">{recipe.title}</h1>
+
+        {!isSample && (
+          <div className="toolbar no-print">
+            {onToggleSave && (
+              <button className="chip" onClick={onToggleSave} aria-pressed={saved}>
+                {saved ? '★ Saved' : '☆ Save recipe'}
+              </button>
+            )}
+            <button className="chip" onClick={copyLink}>
+              {copied ? 'Link copied' : 'Copy link'}
+            </button>
+            <button className="chip" onClick={() => window.print()}>
+              Print
+            </button>
+          </div>
+        )}
 
         {notice && <p className="callout">{notice}</p>}
 

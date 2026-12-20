@@ -8,8 +8,8 @@ Built for the WeMakeDevs × AWS **Winter Hacks** (idea: *Andaaz Se*). The hard p
 
 1. **Listen.** Amazon Transcribe (hi-IN + en-IN code-switching) gives word-level timestamps.
 2. **Find the guesswork.** A Hinglish/Devanagari lexicon locates vague phrases and turns each into a short time window.
-3. **Draft.** Amazon Bedrock extracts ingredients and steps from the transcript. Stated numbers are kept; vague phrases are kept verbatim, never turned into invented numbers.
-4. **Watch.** The browser extracts a few JPEG frames per window from the local video and uploads only those. Bedrock (multimodal) estimates amounts against objects of known size (katori, spoons, palm) and notes visible doneness cues.
+3. **Draft.** Gemini (Google AI, free tier) extracts ingredients and steps from the transcript. Stated numbers are kept; vague phrases are kept verbatim, never turned into invented numbers.
+4. **Watch.** The browser extracts a few JPEG frames per window from the local video and uploads only those. Gemini (multimodal) estimates amounts against objects of known size (katori, spoons, palm) and notes visible doneness cues.
 5. **Calibrate.** `packages/core/src/calibrate.ts` combines what was said with what was seen. Order of trust: exact number > video that agrees with the phrase's typical range > typical range alone > unknown. A video estimate that contradicts the phrase lowers confidence and asks the user instead of being silently trusted.
 6. **Ask.** Anything still uncertain becomes one question with tap-to-answer options.
 
@@ -18,8 +18,8 @@ Browser ──PUT──▶ S3 ◀── Transcribe
    │                        │
    ▼                        ▼
 API Gateway ─▶ Lambda ─▶ Step Functions
-                          transcribe ▸ plan windows ▸ draft (Bedrock)
-                          ▸ wait for frames ▸ analyse windows (Bedrock, parallel)
+                          transcribe ▸ plan windows ▸ draft (Gemini)
+                          ▸ wait for frames ▸ analyse windows (Gemini, parallel)
                           ▸ assemble ▸ DynamoDB
 ```
 
@@ -45,11 +45,15 @@ npm run dev:web:mock     # UI against a built-in mock pipeline
 
 ## Deploy to AWS
 
-Prerequisites: AWS credentials configured, `cdk bootstrap` run once for the account/region, and a Bedrock model enabled in that region that accepts images via the Converse API.
+Prerequisites: AWS credentials configured, `cdk bootstrap` run once for the account/region, and a Gemini API key stored once in SSM (never paste it into code or chat):
+
+```bash
+aws ssm put-parameter --name /andaaz/gemini-api-key --type SecureString --value "<your key>" --region ap-south-1
+```
 
 ```bash
 export CDK_DEFAULT_REGION=ap-south-1
-npm run deploy -- -c modelId=<your-bedrock-model-or-inference-profile-id>
+npm run deploy
 ```
 
 This builds the web app, then deploys everything. The outputs include `SiteUrl` (the app) and `ApiUrl`.
@@ -60,7 +64,7 @@ This builds the web app, then deploys everything. The outputs include `SiteUrl` 
 - The API has **no authentication** yet and is only globally rate-limited. Before real traffic: add Cognito, a per-user quota or WAF rate rule, and restrict CORS (currently `*`) to the CloudFront domain.
 - Uploads are checked for existence and a 200 MB cap when processing starts, but presigned PUTs themselves have no size limit (switch to presigned POST with `content-length-range`). Frame uploads are not size-bounded.
 - Only formats Amazon Transcribe accepts are allowed (MP4, WebM, MP3, M4A, WAV, Ogg, FLAC). iPhone `.mov` files must be converted to MP4 first.
-- IAM is scoped to Transcribe job names and Bedrock model/inference-profile ARNs; narrow Bedrock to your one model ARN once chosen.
+- IAM is scoped to Transcribe job names and the one SSM parameter holding the key. Transcript text and frames go to Google's Gemini API, so use only your own videos.
 - Recordings contain people's voices. Objects expire after 30 days; get the speaker's consent before uploading someone else's video.
 - Accuracy has not been measured yet. Plan: run 3 to 5 real recipe videos and compare against the cook's own written quantities.
 

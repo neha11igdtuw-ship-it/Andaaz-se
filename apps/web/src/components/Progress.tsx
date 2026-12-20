@@ -9,8 +9,8 @@ interface Stage {
 }
 
 const STAGES: Stage[] = [
-  { label: 'Uploading', detail: 'Sending your recording', statuses: ['uploading', 'created', 'uploaded'] },
-  { label: 'Listening', detail: 'Turning speech into timed text', statuses: ['transcribing'] },
+  { label: 'Uploading', detail: 'Sending your recording', statuses: ['uploading', 'created'] },
+  { label: 'Listening', detail: 'Turning speech into timed text', statuses: ['uploaded', 'transcribing'] },
   { label: 'Finding the guesswork', detail: 'Spotting phrases like “thoda sa”', statuses: ['planning'] },
   { label: 'Reading the recipe', detail: 'Ingredients and steps from what was said', statuses: ['drafting'] },
   { label: 'Watching the video', detail: 'Estimating amounts from key moments', statuses: ['awaiting_frames', 'analyzing'] },

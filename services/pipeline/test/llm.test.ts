@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractJson, stripNulls } from '../src/lib/bedrock';
+import { extractJson, stripNulls } from '../src/lib/llm';
 
 describe('extractJson', () => {
   it('parses a bare object', () => {

@@ -8,7 +8,10 @@ new AndaazStack(app, 'AndaazSe', {
     account: process.env.CDK_DEFAULT_ACCOUNT,
     region: process.env.CDK_DEFAULT_REGION ?? 'ap-south-1',
   },
-  // Pick a Bedrock model that is enabled in your account and supports images via Converse.
-  // Pass with: cdk deploy -c modelId=<id>   (or export BEDROCK_MODEL_ID)
-  bedrockModelId: app.node.tryGetContext('modelId') ?? process.env.BEDROCK_MODEL_ID ?? 'apac.amazon.nova-lite-v1:0',
+  // Gemini model used for recipe drafting and frame reading. Override: cdk deploy -c modelId=<id>
+  modelId: app.node.tryGetContext('modelId') ?? process.env.LLM_MODEL_ID ?? 'gemini-3.5-flash',
+  // SSM SecureString you create once: see README "Deploy".
+  // -c transcriber=aws once Amazon Transcribe is enabled on the account.
+  transcriber: app.node.tryGetContext('transcriber') === 'aws' ? 'aws' : 'gemini',
+  apiKeyParam: '/andaaz/gemini-api-key',
 });

@@ -4,7 +4,7 @@ import { getApi, type Api, type Choice } from './api';
 import { openVideo } from './frames';
 import { guessContentType, isAudio } from './media';
 
-export type Phase = 'idle' | 'uploading' | 'processing' | 'done' | 'failed';
+export type Phase = 'idle' | 'loading' | 'uploading' | 'processing' | 'done' | 'failed';
 
 export interface PipelineState {
   phase: Phase;
@@ -167,7 +167,29 @@ export function usePipeline() {
     });
   }, [cancel]);
 
-  return { state, run, confirm, reset, showSample };
+  /** Reopen a recipe made earlier (history, or a shared link). */
+  const open = useCallback(
+    async (id: string) => {
+      cancel();
+      const me = runId.current;
+      if (localUrl.current) URL.revokeObjectURL(localUrl.current);
+      localUrl.current = undefined;
+      recipeId.current = id;
+      setState({ ...INITIAL, phase: 'loading' });
+      try {
+        const record = await (await getApi()).get(id);
+        if (runId.current !== me) return;
+        if (record.status === 'done' && record.recipe) return setState({ ...INITIAL, phase: 'done', status: 'done', record });
+        const error = record.status === 'failed' ? (record.error ?? 'That recipe failed to process.') : 'That recipe is still being made. Try again in a minute.';
+        setState({ ...INITIAL, phase: 'failed', error });
+      } catch {
+        if (runId.current === me) setState({ ...INITIAL, phase: 'failed', error: 'That recipe could not be found. Recordings and recipes are deleted after 30 days.' });
+      }
+    },
+    [cancel],
+  );
+
+  return { state, run, confirm, reset, showSample, open };
 }
 
 interface FrameResult {

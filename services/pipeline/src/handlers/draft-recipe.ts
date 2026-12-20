@@ -1,5 +1,5 @@
 import { DRAFT_SYSTEM, RecipeDraft, draftPrompt, transcriptToText, type Word } from '@andaaz/core';
-import { converseJson } from '../lib/bedrock';
+import { converseJson } from '../lib/llm';
 import { keys } from '../lib/env';
 import { getJson } from '../lib/objects';
 import { patchRecipe } from '../lib/store';

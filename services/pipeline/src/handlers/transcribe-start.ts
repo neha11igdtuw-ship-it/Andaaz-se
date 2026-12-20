@@ -1,6 +1,8 @@
 import { StartTranscriptionJobCommand } from '@aws-sdk/client-transcribe';
 import { transcribe } from '../lib/clients';
 import { env, keys } from '../lib/env';
+import { transcribeWithGemini } from '../lib/gemini-transcribe';
+import { putJson } from '../lib/objects';
 import { getRecipe, patchRecipe } from '../lib/store';
 
 export interface PipelineInput {
@@ -13,6 +15,13 @@ export const jobName = (id: string) => `andaaz-${id}`;
 export async function handler({ recipeId }: PipelineInput): Promise<void> {
   const record = await getRecipe(recipeId);
   if (!record) throw new Error(`Recipe ${recipeId} not found`);
+
+  if (env.transcriber === 'gemini') {
+    // Gemini listens to the audio and returns timed text; stored in the same shape Transcribe would produce.
+    await putJson(keys.transcriptRaw(recipeId), await transcribeWithGemini(record.videoKey));
+    await patchRecipe(recipeId, { status: 'transcribing' }, [], { onlyFrom: ['uploaded', 'transcribing'] });
+    return;
+  }
 
   try {
     await transcribe.send(

@@ -16,7 +16,14 @@ export const env = {
     return required('STATE_MACHINE_ARN');
   },
   get modelId() {
-    return required('BEDROCK_MODEL_ID');
+    return required('LLM_MODEL_ID');
+  },
+  get apiKeyParam() {
+    return required('LLM_API_KEY_PARAM');
+  },
+  /** 'aws' = Amazon Transcribe; 'gemini' = Gemini listens to the audio (works without Transcribe access). */
+  get transcriber(): 'aws' | 'gemini' {
+    return process.env.TRANSCRIBER === 'aws' ? 'aws' : 'gemini';
   },
   get languageOptions() {
     return (process.env.TRANSCRIBE_LANGUAGES ?? 'hi-IN,en-IN').split(',');

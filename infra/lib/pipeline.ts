@@ -14,7 +14,11 @@ const HANDLERS = path.join(REPO_ROOT, 'services/pipeline/src/handlers');
 
 export interface PipelineProps {
   storage: Storage;
-  bedrockModelId: string;
+  modelId: string;
+  /** 'gemini' (default, no Transcribe access needed) or 'aws' (Amazon Transcribe). */
+  transcriber: 'aws' | 'gemini';
+  /** Name of the SSM SecureString holding the Gemini API key. */
+  apiKeyParam: string;
 }
 
 /**
@@ -29,12 +33,14 @@ export class Pipeline extends Construct {
 
   constructor(scope: Construct, id: string, props: PipelineProps) {
     super(scope, id);
-    const { storage, bedrockModelId } = props;
+    const { storage, modelId, apiKeyParam, transcriber } = props;
 
     this.commonEnv = {
       TABLE_NAME: storage.table.tableName,
       BUCKET_NAME: storage.bucket.bucketName,
-      BEDROCK_MODEL_ID: bedrockModelId,
+      LLM_MODEL_ID: modelId,
+      TRANSCRIBER: transcriber,
+      LLM_API_KEY_PARAM: apiKeyParam,
       NODE_OPTIONS: '--enable-source-maps',
     };
 
@@ -52,7 +58,7 @@ export class Pipeline extends Construct {
         bundling: { minify: true, sourceMap: true, target: 'node22' },
       });
 
-    const transcribeStart = fn('TranscribeStart', 'transcribe-start');
+    const transcribeStart = fn('TranscribeStart', 'transcribe-start', { timeout: 600, memory: 2048 });
     const transcribePoll = fn('TranscribePoll', 'transcribe-poll');
     const planWindows = fn('PlanWindows', 'plan-windows');
     const draftRecipe = fn('DraftRecipe', 'draft-recipe', { timeout: 300 });
@@ -72,13 +78,12 @@ export class Pipeline extends Construct {
     transcribeStart.addToRolePolicy(new iam.PolicyStatement({ actions: ['transcribe:StartTranscriptionJob'], resources: [jobArn] }));
     transcribePoll.addToRolePolicy(new iam.PolicyStatement({ actions: ['transcribe:GetTranscriptionJob'], resources: [jobArn] }));
 
-    // Foundation models and cross-region inference profiles use different ARNs. Narrow further to one model once it is fixed.
-    const bedrockPolicy = new iam.PolicyStatement({
-      actions: ['bedrock:InvokeModel'],
-      resources: ['arn:aws:bedrock:*::foundation-model/*', `arn:aws:bedrock:${stack.region}:${stack.account}:inference-profile/*`],
+    // The Gemini key is read at runtime from SSM (created by the user, never in the template).
+    const keyPolicy = new iam.PolicyStatement({
+      actions: ['ssm:GetParameter'],
+      resources: [stack.formatArn({ service: 'ssm', resource: 'parameter', resourceName: apiKeyParam.replace(/^\//, '') })],
     });
-    draftRecipe.addToRolePolicy(bedrockPolicy);
-    analyzeWindow.addToRolePolicy(bedrockPolicy);
+    [draftRecipe, analyzeWindow, transcribeStart].forEach((f) => f.addToRolePolicy(keyPolicy));
 
     /* ---- state machine ---- */
     const invoke = (id: string, f: lambda.IFunction, extra: Partial<tasks.LambdaInvokeProps> = {}) =>
@@ -108,6 +113,7 @@ export class Pipeline extends Construct {
       backoffRate: 2,
     };
     draft.addRetry(modelRetry);
+    start.addRetry(modelRetry);
 
     const frames = new tasks.LambdaInvoke(this, 'Wait for frames', {
       lambdaFunction: awaitFrames,
